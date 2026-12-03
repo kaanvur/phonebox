@@ -971,7 +971,8 @@ app.MapMethods("/api/lyrics", ["GET", "POST"], async (string? widget, string? so
     if (!translating)
         return Results.Json(language is null ? found : found with { TranslationId = LyricsTranslation.IdFor(found, language) });
     // The phone sends an opaque song ID. The target language is configured on the computer.
-    return Results.Json(language is null ? new LyricsResult("off") : await translation.TranslateAsync(found, song, language, ct));
+    return Results.Json(language is null ? new LyricsResult("off") :
+        await translation.TranslateAsync(found, song, language, () => lyrics.TranslationLanguage(device, widget) == language, ct));
 });
 
 // Battery levels of wireless devices (headphones, mice, keyboards…), for the Device batteries widget.

@@ -378,6 +378,7 @@ Nothing is looked up until you turn on the widget's **Look up lyrics on LRCLIB**
 own switch. Then the agent (never the phone) asks LRCLIB once per song, only for a widget with the option on while it
 is on an enabled page, and sends the title, artist, album and length, nothing about you. Answers stay in memory, never on disk; after a failure the agent
 leaves LRCLIB alone for a while (1 minute, doubling up to 30, or as long as LRCLIB asks).
+If the player reports the track length later, the widget looks up the lyrics again once with that length.
 
 In the Synced lyrics widget's options, turn on **Translate lyrics**, select a **Translation language**, and save.
 Tap the translation icon on the panel. The agent sends only the lyrics and the chosen language to Google Translate.

@@ -41,9 +41,11 @@ public sealed partial class LyricsTranslation : IDisposable
             new[] { language, lyrics.Title, lyrics.Artist, lyrics.Synced, lyrics.Plain })));
     }
 
-    public async Task<LyricsResult> TranslateAsync(LyricsResult lyrics, string? id, string language, CancellationToken ct)
+    public async Task<LyricsResult> TranslateAsync(LyricsResult lyrics, string? id, string language,
+        Func<bool> isAllowed, CancellationToken ct)
     {
         if (!Supports(language) || id is null || IdFor(lyrics, language) != id) return new LyricsResult("error");
+        if (!isAllowed()) return new LyricsResult("off");
         if (_cache.TryGetValue<LyricsResult>(id, out var cached) && cached is not null) return cached;
         // A paired panel can ask for many languages; keep only one outbound operation in flight.
         if (!await _outbound.WaitAsync(0, ct)) return new LyricsResult("error");
@@ -65,6 +67,7 @@ public sealed partial class LyricsTranslation : IDisposable
                 // one answer per line. Translating an LRC document as a paragraph can move or erase timestamps.
                 using var form = new FormUrlEncodedContent(group.Select(text => new KeyValuePair<string, string>("q", text)));
                 // shortcut: this is Google's public web endpoint; switch to a documented provider if its format changes.
+                if (!isAllowed()) return new LyricsResult("off");
                 using var response = await _http.PostAsync($"{Endpoint}?client=dict-chrome-ex&sl=auto&tl={language}", form, timeout.Token);
                 response.EnsureSuccessStatusCode();
                 using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync(timeout.Token));
@@ -81,6 +84,7 @@ public sealed partial class LyricsTranslation : IDisposable
                     words.Add(group[i], text.Trim());
                 }
             }
+            if (!isAllowed()) return new LyricsResult("off");
             var output = string.Join('\n', rows.Select(row => row.Prefix + words.GetValueOrDefault(row.Text, row.Text)));
             var result = timed.Length > 0 ? new LyricsResult("ok", Synced: output) : new LyricsResult("ok", Plain: output);
             _cache.Set(id, result, new MemoryCacheEntryOptions().SetSize(1).SetAbsoluteExpiration(TimeSpan.FromHours(1)));

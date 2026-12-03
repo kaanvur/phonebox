@@ -1004,7 +1004,7 @@
       const translating = method === 'POST';
       if (translating && (!translationId || q.get('song') !== translationId)) return json({ status: 'off' });
       const language = translating ? target : '';
-      const text = (line) => language ? `[${language}] ${line}` : line; // demo only, no request goes to Google
+      const text = (line) => language && line.trim() ? `[${language}] ${line}` : line; // demo only, no request goes to Google
       if (player.track === 0) return json({ status: 'ok', title, artist, translationId, synced: DEMO_LYRICS.map(([s, l]) => `${stamp(s)} ${text(l)}`).join('\n'), plain: DEMO_LYRICS.map((x) => text(x[1])).join('\n'), instrumental: false });
       if (player.track === 1) return json({ status: 'ok', title, artist, translationId, synced: null, plain: DEMO_LYRICS.slice(1, 7).map((x) => text(x[1])).join('\n'), instrumental: false });
       return json({ status: 'notfound', title, artist });

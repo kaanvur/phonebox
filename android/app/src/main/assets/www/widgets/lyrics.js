@@ -49,7 +49,7 @@ export function offsetFor(perPlayer, app, general) {
 
 // Synced lyrics: the words of the song playing on the computer, the line being sung lit and kept in the middle. Timed
 // lyrics follow the position; plain ones are shown as a page, and so are timed ones when the player reports no position
-// (a note says why). The agent asks LRCLIB (free, no account) once per song, and only for a widget whose own "Look up
+// (a note says why). The agent asks LRCLIB (free, no account) only for a widget whose own "Look up
 // lyrics on LRCLIB" is turned on (off by default): the phone names the widget, and the agent checks that widget's option.
 W.lyrics = {
   needs: ['state', 'fast', 'media'],
@@ -73,7 +73,8 @@ W.lyrics = {
     const offset = Math.max(-5000, Math.min(5000, Number(o.offset) || 0)); // ms: a positive value shows the lines earlier
     const perPlayer = parsePlayerOffsets(o.playerOffsets); // a lead that depends on the player (Apple Music needs one, others don't)
     const plainToo = o.plain !== false;
-    let track = '', result = null, lines = [], rows = [], shown = -2, loading = false, retryAt = 0, timedShown = null, requestGen = 0;
+    let track = '', durationKnown = false, result = null, lines = [], rows = [], shown = -2, loading = false;
+    let retryAt = 0, timedShown = null, requestGen = 0;
     let translated = null, translating = false, translationGen = 0;
     // A timeline appearing or disappearing changes how lyrics are displayed, not which song they belong to.
     const trackKey = (m) => (m?.title && !m.phone ? [m.app, m.title, m.artist, m.album].join('\n') : '');
@@ -101,7 +102,7 @@ W.lyrics = {
       translate.disabled = !result?.translationId || (!lines.length && !(plainToo && result.plain));
       translate.setAttribute('aria-pressed', String(Boolean(translated)));
       if (!track) { list.replaceChildren(); say(t('w.lyrics.idle')); return; }
-      if (loading || !result) { list.replaceChildren(); say(t('w.lyrics.loading')); return; }
+      if (!result) { list.replaceChildren(); say(t('w.lyrics.loading')); return; }
       const s = result.status;
       if (s === 'off') { list.replaceChildren(); say(t('w.lyrics.off')); return; }
       // the agent found nothing to look up (a title that is all "(Official Video)", say): as with nothing playing
@@ -195,18 +196,22 @@ W.lyrics = {
       const top = el.offsetTop - list.clientHeight / 2 + el.offsetHeight / 2;
       if (jump) list.scrollTop = top; else list.scrollTo?.({ top, behavior: scrollBehavior() });
     };
-    const fetchFor = async (key) => {
+    const fetchFor = async (key, keepCurrent = false) => {
       // only the newest request counts: after A → B → A, the first request for A must not overwrite the second's answer
       const gen = ++requestGen;
       // each widget keeps to its own option, even when another one on the page has the lookup on
       if (o.lookup !== true) { loading = false; result = { status: 'off' }; lines = []; paint(); return; }
-      loading = true; result = null; lines = []; paint();
+      loading = true;
+      if (!keepCurrent) { result = null; paint(); }
       let answer;
       try { answer = await api(`/lyrics?${wq}`, 'GET', 20_000); }
       catch (_) { answer = { status: 'error' }; }
       if (gen !== requestGen || key !== track) return; // a newer request (or another song) is under way
       loading = false;
-      result = answer && typeof answer === 'object' ? answer : { status: 'error' };
+      const next = answer && typeof answer === 'object' ? answer : { status: 'error' };
+      if (keepCurrent && next.status === 'error' && result?.status === 'ok') return;
+      if (next.translationId !== result?.translationId) resetTranslation();
+      result = next;
       if (result.status === 'error') retryAt = Date.now() + 30_000;
       paint();
     };
@@ -217,8 +222,14 @@ W.lyrics = {
         if (key !== track) {
           resetTranslation();
           track = key;
+          durationKnown = hasPosition();
           if (key) fetchFor(key); else { result = null; lines = []; paint(); }
           return;
+        }
+        // Once the length arrives, LRCLIB can match the recording more precisely.
+        if (key && !durationKnown && hasPosition()) {
+          durationKnown = true;
+          fetchFor(key, true);
         }
         if (key && result?.status === 'error' && !loading && Date.now() > retryAt) { fetchFor(key); return; }
         // the player started or stopped reporting a position: follow the lines, or show them as a page

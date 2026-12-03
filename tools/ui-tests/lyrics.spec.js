@@ -83,8 +83,10 @@ test('translation stays in time, uses the saved language and waits for a tap on 
   await showPage(page, [{ ...widgetConfig, options: { ...widgetConfig.options, translationLanguage: 'tr' } }]);
   await expect(button).toBeEnabled();
   await expect(widget.locator('.ly-line.now')).not.toHaveText(/^\[tr\]/);
+  await expect(widget.locator('.ly-line').first()).toHaveClass(/gap/);
   await button.click();
   await expect(button).toHaveAttribute('aria-pressed', 'true');
+  await expect(widget.locator('.ly-line').first()).toHaveClass(/gap/);
   const now = widget.locator('.ly-line.now');
   await expect(now).toHaveText(/^\[tr\]/);
   const beforeSeek = await now.textContent();
@@ -101,7 +103,7 @@ test('translation stays in time, uses the saved language and waits for a tap on 
   await showPage(page, [{ ...widgetConfig, options: { ...widgetConfig.options, translationLanguage: 'fr' } }]);
   await expect(button).toBeEnabled();
   await button.click();
-  await expect(widget.locator('.ly-line').first()).toHaveText(/^\[fr\]/);
+  await expect(widget.locator('.ly-line:not(.gap)').first()).toHaveText(/^\[fr\]/);
 });
 
 test('a late translation cannot replace the current song', async ({ page }) => {
@@ -114,7 +116,16 @@ test('a late translation cannot replace the current song', async ({ page }) => {
     const paused = new Promise((resolve) => { window.releaseTranslation = resolve; });
     window.fetch = async (url, ...args) => {
       const response = await real(url, ...args);
-      if (String(url).includes('/api/lyrics?') && String(url).includes('song=demo-0-tr')) await paused;
+      if (String(url).includes('/api/lyrics?') && String(url).includes('song=demo-0-tr')) {
+        await paused;
+        const readJson = response.json.bind(response);
+        response.json = async () => {
+          const body = await readJson();
+          // The next task runs after api() and the translation handler finish their promise continuations.
+          setTimeout(() => { window.lateTranslationConsumed = true; }, 0);
+          return body;
+        };
+      }
       return response;
     };
   });
@@ -123,6 +134,7 @@ test('a late translation cannot replace the current song', async ({ page }) => {
   await page.evaluate(() => fetch('/agent/api/media/next', { method: 'POST' }));
   await expect(widget).toHaveClass(/plain/);
   await page.evaluate(() => window.releaseTranslation());
+  await page.waitForFunction(() => window.lateTranslationConsumed);
   await expect(button).toHaveAttribute('aria-pressed', 'false');
   await expect(widget.locator('.ly-line').first()).not.toHaveText(/^\[tr\]/);
 });
@@ -171,6 +183,42 @@ test('a player that reports no position gets the words as a page, and a note why
   await expect(lyrics).toHaveClass(/timed/, { timeout: 8000 });
   await expect(lyrics.locator('.ly-line.now')).toHaveCount(1);
   expect(errors).toEqual([]);
+});
+
+test('the first reported duration refreshes the lyrics lookup once', async ({ page }) => {
+  await showPage(page, [{ id: 'l', type: 'lyrics', x: 0, y: 0, w: 12, h: 6, options: { lookup: true } }]);
+  const widget = page.locator('.w-lyrics');
+  await expect(widget).toHaveClass(/timed/);
+  await page.evaluate(() => {
+    const real = window.fetch;
+    window.testDuration = 0;
+    window.durationLookups = [];
+    const json = (body) => new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } });
+    window.fetch = async (url, ...args) => {
+      const path = new URL(url, location.href).pathname;
+      if (path === '/agent/api/lyrics') {
+        window.durationLookups.push(window.testDuration);
+        const line = window.testDuration ? 'Matched recording' : 'Unmatched recording';
+        return json({ status: 'ok', synced: '[00:00.00] ' + line });
+      }
+      const response = await real(url, ...args);
+      if (path !== '/agent/api/media' && path !== '/agent/api/state') return response;
+      const body = await response.json();
+      if (body.media) Object.assign(body.media, { title: 'Test recording', durMs: window.testDuration, posMs: 0 });
+      return json(body);
+    };
+  });
+  const duration = (value) => page.evaluate((value) => { window.testDuration = value; }, value);
+  await expect(widget).toHaveClass(/plain/);
+  await expect(widget.locator('.ly-line').first()).toHaveText('Unmatched recording');
+  await duration(120_000);
+  await expect(widget).toHaveClass(/timed/);
+  await expect(widget.locator('.ly-line').first()).toHaveText('Matched recording');
+  await duration(0);
+  await expect(widget).toHaveClass(/plain/);
+  await duration(121_000);
+  await expect(widget).toHaveClass(/timed/);
+  expect(await page.evaluate(() => window.durationLookups)).toEqual([0, 120_000]);
 });
 
 test('the widget speaks the panel language', async ({ page }) => {
